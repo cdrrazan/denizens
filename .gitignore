@@ -10,6 +10,7 @@ comment.md
 .dev.vars
 .env
 .env.*
+!.env.example
 
 # OS noise
 .DS_Store
