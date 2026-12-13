@@ -14,3 +14,6 @@ comment.md
 
 # OS noise
 .DS_Store
+
+# Personal, uncommitted Claude Code overrides
+CLAUDE.local.md
