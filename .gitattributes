@@ -1,0 +1,9 @@
+# Normalize line endings to LF for every text file.
+* text=auto eol=lf
+
+# Binary assets.
+*.png binary
+
+# Lockfiles are generated — collapse them in diffs and keep them out of language stats.
+Gemfile.lock linguist-generated
+worker/package-lock.json linguist-generated
