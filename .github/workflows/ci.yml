@@ -1,5 +1,8 @@
-name: Test
+name: CI
 
+# Lint + tests for the Ruby automation and the TypeScript Worker.
+# Job ids `rspec` and `worker` are required status checks on `main` —
+# renaming them breaks branch protection.
 on:
   push:
     branches: [main]
@@ -9,6 +12,21 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: .ruby-version
+          bundler-cache: true
+
+      - name: Standard Ruby
+        run: bundle exec standardrb
+
   rspec:
     runs-on: ubuntu-latest
     steps:
@@ -18,7 +36,7 @@ jobs:
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: .ruby-version
           bundler-cache: true
 
       - name: Run specs
@@ -36,7 +54,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version-file: worker/.nvmrc
           cache: npm
           cache-dependency-path: worker/package-lock.json
 
