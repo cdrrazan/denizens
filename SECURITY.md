@@ -1,8 +1,14 @@
 # Security Policy
 
-`denizens` is the public registry for **devis.im**. This repo holds only
-subdomain claims — no application code runs here. The sensitive surface is the
+`denizens` is the public registry for **devis.im**. The repo holds the subdomain
+claims plus the automation that acts on them. The sensitive surface is the
 provisioning automation (Cloudflare API) and the private email-intake Worker.
+
+## Supported versions
+
+There are no versioned releases. Only what is on `main` — and therefore what is
+deployed (the GitHub Actions, the Worker at `api.devis.im`, the form at
+`claim.devis.im`) — is supported. Fixes land on `main` and deploy from there.
 
 ## Reporting a vulnerability
 
