@@ -10,7 +10,10 @@
 #   - CNAME is not combined with A/AAAA
 #   - name is not reserved (reserved.json)
 #   - name is not already taken (no such file at the PR base)
+#   - new claims keep the author within MAX_NAMES_PER_OWNER names
 #   - owner.github equals the PR author
+#   - record sanity: no URL records, at least one target, CNAME is not an IP
+#     literal, A/AAAA are non-empty arrays of public routable IPs
 #   - no forwarding email anywhere in the file (only owner.email, a public contact, is allowed)
 #   - edits/deletes are only allowed on the author's own file
 #
@@ -31,14 +34,38 @@ require "uri"
 require "ipaddr"
 require "json_schemer"
 
+# Runs the claim checks for one pull request and reports them as a single
+# sticky PR comment. Every check appends a result row; the PR passes only if
+# every row passed.
+#
+# @example Run as the validation workflow does
+#   PR_AUTHOR=someuser BASE_SHA=abc123 CHANGED_FILES_JSON=changed.json \
+#     ruby scripts/validate-claim.rb
 class Validator
+  # Hidden marker that identifies our comment, so re-runs edit it in place
+  # instead of stacking a new comment per push.
   MARKER = "<!-- denizens-validation -->"
+  # Deliberately loose: a false positive only blocks a claim until the author
+  # removes the text, while a miss would publish a private inbox.
   EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/
+  # Claimed-name format: one DNS label of lowercase letters, digits and inner
+  # hyphens (no leading or trailing hyphen).
   NAME_RE = /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/
+  # Most names one owner.github may hold, so a single account can't squat the namespace.
   MAX_NAMES_PER_OWNER = 2
 
+  # @!attribute [r] results
+  #   @return [Array<Hash{Symbol => Object}>] one +{ok:, label:, detail:}+ row per check, in run order
+  # @!attribute [r] skip_message
+  #   @return [String, nil] why validation was skipped (no claim changes), or nil
   attr_reader :results, :skip_message
 
+  # @param env [Hash{String => String}] inputs described in the file header;
+  #   injectable so specs never touch the real ENV
+  # @example
+  #   v = Validator.new(env: {"PR_AUTHOR" => "someuser", "CHANGED_FILES_JSON" => "changed.json"})
+  #   v.validate
+  #   v.passed? # => true / false
   def initialize(env: ENV)
     @env = env
     @author = env["PR_AUTHOR"].to_s
@@ -49,6 +76,11 @@ class Validator
   end
 
   # CLI entrypoint: validate, write + post the comment, exit with the verdict.
+  #
+  # @return [void] never returns normally
+  # @raise [SystemExit] always: status 0 if every check passed (or there was
+  #   nothing to validate), 1 otherwise
+  # @raise [KeyError] if CHANGED_FILES_JSON is not set
   def run
     validate
     body = comment_body
@@ -57,11 +89,24 @@ class Validator
     exit(passed? ? 0 : 1)
   end
 
+  # Whether every recorded check passed. True when validation was skipped, so a
+  # PR without claim changes is never blocked.
+  #
+  # @return [Boolean]
   def passed?
     @results.all? { |r| r[:ok] }
   end
 
   # Runs every check. Populates @results / @skip_message. Never exits.
+  #
+  # Stops early (later checks are not recorded) when the PR changes more than
+  # one file, after the ownership check for a deletion, and when the head file
+  # is not valid JSON.
+  #
+  # @return [void]
+  # @raise [KeyError] if CHANGED_FILES_JSON is not set
+  # @raise [Errno::ENOENT] if the CHANGED_FILES_JSON file does not exist
+  # @raise [JSON::ParserError] if the CHANGED_FILES_JSON file is not valid JSON
   def validate
     changed = JSON.parse(File.read(@env.fetch("CHANGED_FILES_JSON")))
 
@@ -268,6 +313,11 @@ class Validator
   end
 
   # Read a file's content at the base commit, or nil if it doesn't exist there.
+  # Ownership and "already taken" are judged against the base because the PR
+  # author controls everything in the checked-out head.
+  #
+  # @param path [String] repo-relative path, e.g. "domains/name.json"
+  # @return [String, nil] the content at BASE_SHA; nil if absent or BASE_SHA is unset
   def read_at_base(path)
     return nil if @base_sha.empty?
 
@@ -275,6 +325,9 @@ class Validator
     $?.success? ? out : nil
   end
 
+  # Render the results as the markdown PR comment, prefixed with {MARKER}.
+  #
+  # @return [String] markdown body
   def comment_body
     if @skip_message
       "#{MARKER}\n### ✅ Claim validation\n\n#{@skip_message}\n"
@@ -294,6 +347,12 @@ class Validator
     end
   end
 
+  # Create or update the one validation comment on the PR. No-op when REPO,
+  # PR_NUMBER or GH_TOKEN is missing, e.g. on a local run. Only the first 100
+  # PR comments are searched for {MARKER}.
+  #
+  # @param body [String] markdown body (must contain {MARKER} to be found next time)
+  # @return [void]
   def post_sticky_comment(body)
     repo = @env["REPO"].to_s
     pr = @env["PR_NUMBER"].to_s
@@ -308,6 +367,14 @@ class Validator
     end
   end
 
+  # Minimal GitHub REST call. HTTP error statuses do not raise; the status is
+  # returned for the caller to inspect.
+  #
+  # @param method [Symbol] :get, :post or :patch
+  # @param path [String] API path starting with "/"
+  # @param body [Hash, nil] JSON payload
+  # @return [Array(Integer, Object)] HTTP status and parsed JSON body (nil if not JSON)
+  # @raise [KeyError] for an unsupported method
   def gh(method, path, body = nil)
     uri = URI("https://api.github.com#{path}")
     http = Net::HTTP.new(uri.host, uri.port)
@@ -330,6 +397,9 @@ class Validator
   # Count how many domain files (on disk — merged claims plus the one in this PR)
   # belong to the given GitHub owner, case-insensitively. Malformed files are
   # skipped (they fail their own checks elsewhere).
+  #
+  # @param author [String] GitHub login
+  # @return [Integer] number of names held; 0 for a blank author
   def count_owned_names(author)
     return 0 if author.to_s.empty?
 
@@ -344,6 +414,9 @@ class Validator
   end
 
   # True if the string parses as an IPv4/IPv6 literal (so it must NOT be a CNAME).
+  #
+  # @param str [String] candidate CNAME target
+  # @return [Boolean]
   def ip_literal?(str)
     IPAddr.new(str)
     true
@@ -353,6 +426,10 @@ class Validator
 
   # True only for a public, routable address of the expected family (:v4/:v6).
   # Rejects loopback, private (RFC1918 / ULA), link-local, multicast, unspecified.
+  #
+  # @param str [String] address from the claim's A/AAAA array
+  # @param family [Symbol] :v4 or :v6
+  # @return [Boolean] false also for anything that doesn't parse as an IP
   def routable_ip?(str, family)
     ip = IPAddr.new(str)
     return false unless family == (ip.ipv4? ? :v4 : :v6)
@@ -367,10 +444,17 @@ class Validator
 
   private
 
+  # Record one check result.
+  #
+  # @param ok [Object] truthy if the check passed
+  # @param label [String] short check name shown in the comment
+  # @param detail [String] explanation shown under the label (usually only on failure)
+  # @return [Object] +ok+, so callers can stop early on a failure
   def check(ok, label, detail = "")
     @results << {ok: ok, label: label, detail: detail.to_s}
     ok
   end
 end
 
+# Only run when executed directly, so specs can load the class without side effects.
 Validator.new.run if $PROGRAM_NAME == __FILE__
