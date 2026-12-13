@@ -1,12 +1,45 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Project instructions for Claude Code. This repo is built to a production-grade standard. Follow everything here unless Rajan says otherwise in the session. Keep this file short and current: when a command or convention changes, update it in the same commit. Personal, uncommitted overrides go in `CLAUDE.local.md` (gitignored).
+
+## Project
+
+- **Name:** `denizens` (the devis.im registry)
+- **What it is:** public, PR-based registry where anyone claims a free `name.devis.im` subdomain plus an optional `name@devis.im` forwarding alias
+- **Repo:** `cdrrazan/denizens` · **Visibility:** public
+- **Stack:** Ruby 3.4 automation (stdlib + `json_schemer`, RSpec, Standard) on GitHub Actions · TypeScript Cloudflare Worker (Wrangler 3, Vitest, Node 20) · static HTML on Cloudflare Pages
+- **Live / demo:** https://devis.im · form https://claim.devis.im · Worker https://api.devis.im
+- **Author:** Rajan Bhattarai (@cdrrazan) · github@rajan.dev
+
+## Where planning lives
+
+- **Tickets:** GitHub issues on `cdrrazan/denizens` (templates: claim help, abuse, name release, bug, feature)
+- **Roadmap:** [`ROADMAP.md`](./ROADMAP.md)
+
+Read freely. Creating, moving, completing or commenting needs Rajan's OK for that item.
+
+## Commands
+
+All verified against the repo.
+
+```bash
+bundle install                         # Ruby deps (Ruby from .ruby-version)
+bundle exec rspec                      # Ruby specs (RSpec always, never Minitest)
+bundle exec standardrb                 # Ruby lint
+bundle exec standardrb --fix           # safe autocorrect
+cd worker && npm ci                    # Worker deps (Node from worker/.nvmrc)
+cd worker && npm run typecheck         # tsc --noEmit
+cd worker && npm test                  # vitest
+cd worker && npm run dev               # wrangler dev (needs worker/.dev.vars)
+```
+
+Deploys are manual and Rajan's call: see [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md).
 
 ## What this repo is
 
 `denizens` is the public registry for **devis.im** — modeled on is-a.dev, plus email forwarding. A contributor claims one `name.devis.im` subdomain (and an optional `name@devis.im` email alias) by opening a PR that adds a single file `domains/<name>.json`. Maintainers review; on merge, automation provisions the Cloudflare DNS record + HTTPS and, if email is enabled, kicks off a private forwarding-address flow.
 
-Today the repo is **data + schema only** — no automation has been built yet. The sections below describe both the current files and the system being built so future sessions stay aligned.
+Every phase below is shipped and running in production. The sections below describe the files and the system so future sessions stay aligned.
 
 ## How the system works
 
@@ -24,7 +57,10 @@ Today the repo is **data + schema only** — no automation has been built yet. T
 - `README.md` / `CONTRIBUTING.md` — contributor-facing docs.
 - `LICENSE` — MIT.
 - `site/` — static landing page for the apex `devis.im` (plain HTML, no build). Separate Cloudflare Pages project from `worker/public/` (the `noindex` email form) so the private form never bleeds into the indexable public site.
-- `docs/` — operator runbooks: `abuse-triage.md` (handling abuse reports + delistings), `email-reputation.md` (DMARC progression + Postmaster + blocklist monitoring); plus `good-first-claim.md` (newcomer claim walkthrough).
+- `docs/` — `ARCHITECTURE.md`, `CONFIGURATION.md` (every secret, variable and env key), `DEPLOYMENT.md`; operator runbooks `abuse-triage.md` (handling abuse reports + delistings), `email-reputation.md` (DMARC progression + Postmaster + blocklist monitoring); plus `good-first-claim.md` (newcomer claim walkthrough).
+- `CHANGELOG.md` (Keep a Changelog, `Unreleased` until the first tag), `CODE_OF_CONDUCT.md`, `SECURITY.md`, `FUNDING.md`, `ROADMAP.md`.
+- `.github/workflows/` — `ci.yml` (jobs `lint`, `rspec`, `worker`; `rspec` + `worker` + `validate` are required checks on `main`, don't rename them), `validate.yml`, `provision.yml`, `blocklist.yml`. `dependabot.yml` for bundler, npm (`/worker`) and Actions.
+- `.env.example` — env keys for running `scripts/*.rb` by hand; `worker/.dev.vars.example` for the Worker.
 
 ## Rules enforced by schema.json (mirror these when reviewing a claim)
 
@@ -79,7 +115,42 @@ Today the repo is **data + schema only** — no automation has been built yet. T
 ## Stack / conventions
 
 - Registry automation: GitHub Actions running **Ruby** scripts (`scripts/*.rb`) + Cloudflare Worker for email intake. `validate-claim.rb` needs `json_schemer` (see `Gemfile`); `provision.rb` is stdlib-only. Workflows use `ruby/setup-ruby`.
-- Scripts are classes (`Validator`, `Provisioner`) with a guarded CLI entrypoint, specced with **RSpec** in `spec/`. Run `bundle exec rspec` (also runs in CI via `.github/workflows/test.yml`). Keep behaviour and specs in sync when changing a script.
+- Scripts are classes (`Validator`, `Provisioner`) with a guarded CLI entrypoint, specced with **RSpec** in `spec/`. Run `bundle exec rspec` and `bundle exec standardrb` (both run in CI via `.github/workflows/ci.yml`). Keep behaviour and specs in sync when changing a script.
 - Conventional commits. Keep it minimal and well-documented.
 - When adding fields, update `schema.json`, the README field table, and `CONTRIBUTING.md` together — keep them in sync.
 - Licensed MIT (`LICENSE`).
+
+## How to work in this repo
+
+1. **TDD with RSpec** for all Ruby work; Vitest for the Worker. Failing spec first, then the change, then refactor. No feature or bug fix lands without a spec.
+2. **Before finishing any task:** specs pass, `standardrb` and `tsc` are clean, and docs are updated (README, `docs/`, CHANGELOG `Unreleased`, `.env.example`) if behaviour, config or commands changed.
+3. **Commit only when Rajan asks**, then in small, atomic Conventional Commits (`feat:` `fix:` `refactor:` `test:` `docs:` `style:` `chore:` `build:` `ci:` `perf:`). If Rajan says "don't commit", "I'll commit" or "review only", leave changes unstaged and hand back suggested commit messages.
+4. **Branches:** base is `develop` if it exists on origin, else `main` (today: `main`). Never commit directly to the base unless Rajan says "commit to main". Branch name `type/TICKET-desc` or `type/desc`. Push and PRs need Rajan's OK. Never force-push, never merge a PR.
+5. **Ask before:** adding a dependency, changing `schema.json`, CLI/env var names, record semantics, or anything that alters what provisioning does to live DNS.
+6. **Don't guess.** Never invent URLs, credentials, version history or features in docs.
+
+## Code standards
+
+- **Ruby:** Standard Ruby, no overrides. `snake_case` methods/variables/files · `CamelCase` classes · `SCREAMING_SNAKE_CASE` constants · predicates end in `?`. Stdlib first. YARD on every class and public method (`@param`, `@return`, `@raise`).
+- **TypeScript (Worker):** `strict`, `camelCase` functions, `PascalCase` types, `UPPER_SNAKE_CASE` constants, TSDoc on functions.
+- **Comments explain *why*, not *what*.** No commented-out code. Update comments with the code.
+
+## Definition of done
+
+- [ ] Specs written first and passing (`bundle exec rspec`, `cd worker && npm test`)
+- [ ] `bundle exec standardrb` and `npm run typecheck` clean
+- [ ] Public methods/classes documented (YARD/TSDoc)
+- [ ] README / `docs/` / `.env.example` / `schema.json` + field table + CONTRIBUTING updated together when relevant
+- [ ] `CHANGELOG.md` `Unreleased` entry for user-facing changes
+- [ ] Atomic Conventional Commits, no secrets, no forwarding addresses
+- [ ] CI green
+
+## Never
+
+- Commit secrets, `.env`, `.dev.vars`, Cloudflare tokens or IDs
+- Put a forwarding address anywhere in the repo, logs or PR comments
+- Force-push, or commit directly to `main` (unless Rajan explicitly says "commit to main")
+- Mix unrelated changes in one commit
+- Add dependencies without asking
+- Rename required CI job ids, env var names or claim fields without explicit approval
+- Start, stop, restart or deploy the Worker, Pages projects or any process unless asked
