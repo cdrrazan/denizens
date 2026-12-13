@@ -1,0 +1,7 @@
+# Standard Ruby config — https://github.com/standardrb/standard
+# Target the oldest Ruby the Gemfile allows so the linter never suggests newer syntax.
+ruby_version: 3.1
+
+ignore:
+  - "vendor/**/*"
+  - "worker/node_modules/**/*"
