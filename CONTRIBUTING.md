@@ -37,14 +37,57 @@ Open a new PR that edits your file (to change targets) or deletes it (to release
 
 ## Changing the automation
 
-The Ruby scripts in `scripts/` are specced in `spec/`; the Worker in `worker/` is specced with vitest. Keep behaviour and specs in sync:
+Code changes (scripts, Worker, site, docs) follow a slightly different flow from claims.
+
+### Setup
 
 ```sh
-bundle install && bundle exec rspec
-cd worker && npm install && npm test
+bundle install                       # Ruby version: .ruby-version
+cd worker && npm ci                  # Node version: worker/.nvmrc
 ```
 
+### Branches and commits
+
+- Branch from `main` as `type/short-description` (e.g. `fix/ipv6-zone-check`), or
+  `type/ISSUE-description` when there's an issue (e.g. `feat/42-url-redirects`).
+- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`,
+  `refactor:`, `test:`, `docs:`, `style:`, `chore:`, `build:`, `ci:`, `perf:`.
+- One concern per commit. Formatting-only changes go in their own `style:` commit.
+- Add a line under `Unreleased` in [`CHANGELOG.md`](./CHANGELOG.md) for anything user-facing.
+
+### Tests and lint
+
+The Ruby scripts in `scripts/` are specced in `spec/`; the Worker in `worker/` is specced with
+vitest. Write the failing spec first, then the change. CI runs all of this on every PR:
+
+```sh
+bundle exec rspec                    # Ruby specs
+bundle exec standardrb               # Ruby lint (--fix for safe autocorrect)
+cd worker && npm run typecheck && npm test
+```
+
+### Code style and naming
+
+- **Ruby:** [Standard Ruby](https://github.com/standardrb/standard), no config overrides.
+  `snake_case` methods, variables and files; `CamelCase` classes; `SCREAMING_SNAKE_CASE`
+  constants; predicates end in `?`. YARD comments on classes and public methods.
+- **TypeScript (Worker):** `strict` mode, `camelCase` functions and variables, `PascalCase`
+  types, `UPPER_SNAKE_CASE` constants, TSDoc on functions.
+- Comments explain *why*, not *what*. Keep `.editorconfig` settings (2 spaces, LF).
+
+### Rules that never bend
+
+- Never commit secrets — tokens and IDs live in GitHub Secrets and Wrangler secrets
+  (see [`docs/CONFIGURATION.md`](./docs/CONFIGURATION.md)).
+- A forwarding address must never appear in code, specs, logs or comments.
+- Provisioning stays idempotent: running it twice on the same name changes nothing.
+
 When you add or change a claim field, update `schema.json`, the README field table, and this file together.
+
+## Supporting the project
+
+Names are free and stay free. If devis.im is useful to you, [`FUNDING.md`](./FUNDING.md) explains
+how to help with the domain renewal and operator time.
 
 ## Questions
 

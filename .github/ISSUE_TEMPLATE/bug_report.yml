@@ -1,0 +1,44 @@
+name: 🐛 Bug report
+description: Something in the automation, the claim form, or the landing page is broken.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a problem with **your own claim**, use the *Claim help* template instead.
+        Security issues go through a private advisory — see [SECURITY.md](../blob/main/SECURITY.md).
+        **Never paste your forwarding email address anywhere public.**
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where is the bug?
+      options:
+        - Validation check (PR comment)
+        - Provisioning (DNS / email routing after merge)
+        - Email form (claim.devis.im)
+        - Landing page (devis.im)
+        - Blocklist monitor
+        - Docs
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a PR adding domains/example.json with ...
+        2. The check comments ...
+  - type: input
+    id: link
+    attributes:
+      label: Related PR, workflow run, or URL
+      placeholder: https://github.com/cdrrazan/denizens/pull/123

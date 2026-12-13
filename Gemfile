@@ -10,3 +10,8 @@ gem "json_schemer", "~> 2.3"
 group :test do
   gem "rspec", "~> 3.13"
 end
+
+group :development, :test do
+  # Standard Ruby: zero-config linter + formatter (`bundle exec standardrb`).
+  gem "standard", "~> 1.57", require: false
+end

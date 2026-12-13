@@ -10,6 +10,10 @@ comment.md
 .dev.vars
 .env
 .env.*
+!.env.example
 
 # OS noise
 .DS_Store
+
+# Personal, uncommitted Claude Code overrides
+CLAUDE.local.md

@@ -8,8 +8,10 @@
 `name.devis.im` subdomain **and** an optional `name@devis.im` email alias,
 free, by opening a pull request.
 
-[![Tests](https://github.com/cdrrazan/denizens/actions/workflows/test.yml/badge.svg)](https://github.com/cdrrazan/denizens/actions/workflows/test.yml)
+[![CI](https://github.com/cdrrazan/denizens/actions/workflows/ci.yml/badge.svg)](https://github.com/cdrrazan/denizens/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f766e.svg)](./LICENSE)
+[![Ruby 3.4](https://img.shields.io/badge/Ruby-3.4-0f766e.svg)](./.ruby-version)
+[![Code style: Standard](https://img.shields.io/badge/code_style-standard-0f766e.svg)](https://github.com/standardrb/standard)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-0f766e.svg)](./CONTRIBUTING.md)
 ![Pure Ruby automation](https://img.shields.io/badge/automation-Ruby-0f766e.svg)
 ![NXDOMAIN by default](https://img.shields.io/badge/parked-NXDOMAIN-5b6470.svg)
@@ -213,19 +215,28 @@ spec/             RSpec suite for those scripts
 .github/          workflows, issue + PR templates, CODEOWNERS
 worker/           TypeScript Cloudflare Worker + the private email form
 site/             static landing page for the apex devis.im
-docs/             operator runbooks + the newcomer claim walkthrough
+docs/             architecture, configuration, deployment, operator runbooks,
+                  and the newcomer claim walkthrough
 ```
+
+Deeper docs: [Architecture](./docs/ARCHITECTURE.md) · [Configuration](./docs/CONFIGURATION.md) ·
+[Deployment](./docs/DEPLOYMENT.md).
 
 ### Running it locally
 
 Only needed if you're changing the automation — claiming a name needs nothing installed.
 
 ```sh
-bundle install          # Ruby side
+bundle install          # Ruby side (Ruby version in .ruby-version)
 bundle exec rspec       # validator, provisioner, blocklist specs
+bundle exec standardrb  # lint (add --fix for safe autocorrect)
 
-cd worker && npm install && npm test    # Worker specs (vitest)
+cd worker && npm ci     # Worker side (Node version in worker/.nvmrc)
+npm run typecheck       # tsc --noEmit
+npm test                # Worker specs (vitest)
 ```
+
+Env vars for running the scripts by hand are listed in [`.env.example`](./.env.example).
 
 Ruby scripts are classes (`Validator`, `Provisioner`) with a guarded CLI entrypoint. Change behaviour,
 change the spec. Secrets live in GitHub Secrets and Worker env vars — never in a tracked file.
@@ -262,6 +273,13 @@ Sequencing and what's left lives in [`ROADMAP.md`](./ROADMAP.md).
 Names are free and stay free. The domain renewal and operator time aren't — if devis.im is
 useful to you, [`FUNDING.md`](./FUNDING.md) explains what support covers and what it deliberately
 doesn't buy (no paid tiers, no priority claims, no reserved-name sales).
+
+---
+
+## 🤝 Contributing
+
+Claims and code changes are both welcome — read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and the
+[Code of Conduct](./CODE_OF_CONDUCT.md). Notable changes are tracked in [`CHANGELOG.md`](./CHANGELOG.md).
 
 ---
 

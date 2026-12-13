@@ -5,7 +5,7 @@ require_relative "../scripts/blocklist-check"
 RSpec.describe BlocklistCheck do
   subject(:checker) { described_class.new(env: env) }
 
-  let(:env) { { "ZONE_NAME" => "devis.im" } }
+  let(:env) { {"ZONE_NAME" => "devis.im"} }
 
   # Stub resolve() per query name. Keys are matched by substring against the
   # full `<domain>.<dnsbl>` query; value is the array of A addresses returned.
@@ -71,15 +71,15 @@ RSpec.describe BlocklistCheck do
   end
 
   describe "#open_issue" do
-    let(:env) { { "ZONE_NAME" => "devis.im", "REPO" => "cdrrazan/denizens", "GH_TOKEN" => "x" } }
+    let(:env) { {"ZONE_NAME" => "devis.im", "REPO" => "cdrrazan/denizens", "GH_TOKEN" => "x"} }
 
-    let(:listed) { [{ name: "Spamhaus DBL", zone: "dbl.spamhaus.org", status: :listed, addresses: ["127.0.1.2"] }] }
+    let(:listed) { [{name: "Spamhaus DBL", zone: "dbl.spamhaus.org", status: :listed, addresses: ["127.0.1.2"]}] }
 
     it "creates an issue when none is open" do
       calls = []
       allow(checker).to receive(:gh) do |method, path, body = nil|
-        calls << { method: method, path: path, body: body }
-        method == :get ? [200, []] : [201, { "number" => 1 }]
+        calls << {method: method, path: path, body: body}
+        (method == :get) ? [200, []] : [201, {"number" => 1}]
       end
       quietly { checker.open_issue(listed) }
       post = calls.find { |c| c[:method] == :post }
@@ -91,14 +91,14 @@ RSpec.describe BlocklistCheck do
       calls = []
       allow(checker).to receive(:gh) do |method, path, body = nil|
         calls << method
-        [200, [{ "body" => described_class::ISSUE_MARKER }]]
+        [200, [{"body" => described_class::ISSUE_MARKER}]]
       end
       quietly { checker.open_issue(listed) }
       expect(calls).to eq([:get])
     end
 
     it "skips quietly when REPO/GH_TOKEN are missing" do
-      bare = described_class.new(env: { "ZONE_NAME" => "devis.im" })
+      bare = described_class.new(env: {"ZONE_NAME" => "devis.im"})
       expect(bare).not_to receive(:gh)
       quietly { bare.open_issue(listed) }
     end
