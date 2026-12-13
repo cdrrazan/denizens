@@ -15,7 +15,8 @@
 # type; redirect support lands in a follow-up.
 #
 # Failure isolation: one bad file is logged and recorded but does not stop the
-# batch. Exits non-zero if any file errored. Never logs the token or any email.
+# batch. Exits non-zero if any file errored. Never logs the token or any
+# forwarding address (only the public name@devis.im alias).
 #
 # Env:
 #   CF_API_TOKEN, CF_ZONE_ID         Cloudflare credentials (GitHub Secrets)
@@ -27,12 +28,28 @@ require "json"
 require "net/http"
 require "uri"
 
+# Reconciles Cloudflare DNS (and, on release, email routing) with the
+# domains/*.json files changed by a push to main.
+#
+# @example Run as the provisioning workflow does
+#   CF_API_TOKEN=... CF_ZONE_ID=... BEFORE_SHA=abc123 AFTER_SHA=def456 \
+#     ruby scripts/provision.rb
 class Provisioner
   CF_API = "https://api.cloudflare.com/client/v4"
   GH_API = "https://api.github.com"
+  # GitHub sends this as BEFORE_SHA when a branch is first pushed, so there is
+  # no base to diff against.
   ZERO_SHA = "0000000000000000000000000000000000000000"
+  # Record types Cloudflare can proxy; `proxied` is forced to false for the rest (TXT).
   PROXIABLE = %w[CNAME A AAAA].freeze
 
+  # Credentials are read later, in {#run}, so the diff and mapping logic can be
+  # exercised without them.
+  #
+  # @param env [Hash{String => String}] config described in the file header;
+  #   injectable for specs
+  # @example
+  #   Provisioner.new(env: {"BEFORE_SHA" => "abc123", "AFTER_SHA" => "def456"}).changed_domain_files
   def initialize(env: ENV)
     @env = env
     @zone_name = env["ZONE_NAME"] || "devis.im"
@@ -41,6 +58,9 @@ class Provisioner
   end
 
   # CLI entrypoint: validates credentials, then provisions.
+  #
+  # @return [Integer] process exit code: 0 if every file provisioned, 1 if any failed
+  # @raise [RuntimeError] if CF_API_TOKEN or CF_ZONE_ID is missing
   def run
     @token = require_env("CF_API_TOKEN")
     @zone_id = require_env("CF_ZONE_ID")
@@ -49,6 +69,11 @@ class Provisioner
 
   # --- diff ----------------------------------------------------------------
 
+  # List the claim files changed between BEFORE_SHA and AFTER_SHA. Copies
+  # count as additions; the example template and non-JSON files are ignored.
+  #
+  # @return [Array<Hash{String => String}>] +{"path", "status", "name"}+ rows,
+  #   where status is "added", "modified" or "deleted"
   def changed_domain_files
     lines =
       if @before.empty? || @before == ZERO_SHA
@@ -83,6 +108,13 @@ class Provisioner
 
   # --- desired-state mapping ----------------------------------------------
 
+  # Map a claim's `record` object to the Cloudflare DNS records it should
+  # produce. TTL 1 is Cloudflare's "automatic". URL records are logged and skipped.
+  #
+  # @param name [String] claimed name (the subdomain label)
+  # @param record [Hash] the claim's `record` object
+  # @param proxied [Boolean, nil] the claim's `proxied` flag; ignored for TXT
+  # @return [Array<Hash{String => Object}>] Cloudflare DNS record payloads
   def desired_records(name, record, proxied)
     fqdn = "#{name}.#{@zone_name}"
     recs = []
@@ -101,16 +133,35 @@ class Provisioner
     recs
   end
 
+  # Records match on type + content only; `proxied` drift is fixed with a PATCH
+  # instead of a delete and recreate.
+  #
+  # @param existing [Hash] record as returned by Cloudflare
+  # @param desired [Hash] payload from {#desired_records}
+  # @return [Boolean]
   def same_record?(existing, desired)
     existing["type"] == desired["type"] && existing["content"] == desired["content"]
   end
 
   # --- operations ----------------------------------------------------------
 
+  # Fetch the existing DNS records (any type) for one hostname.
+  #
+  # @param fqdn [String] fully-qualified name, e.g. "name.devis.im"
+  # @return [Array<Hash>] matching records (first 100)
+  # @raise [RuntimeError] on a Cloudflare API error
   def list_by_name(fqdn)
     cf(:get, "/zones/#{@zone_id}/dns_records?name=#{URI.encode_www_form_component(fqdn)}&per_page=100")
   end
 
+  # Bring one name's DNS records in line with its claim file: delete stale
+  # records, create missing ones, and patch `proxied` where it drifted. Safe to
+  # re-run; an up-to-date name causes no writes.
+  #
+  # @param name [String] claimed name
+  # @param data [Hash] parsed claim file
+  # @return [void]
+  # @raise [RuntimeError] on a Cloudflare API error
   def reconcile(name, data)
     fqdn = "#{name}.#{@zone_name}"
     desired = desired_records(name, data["record"] || {}, data["proxied"])
@@ -136,6 +187,13 @@ class Provisioner
     end
   end
 
+  # Remove every DNS record for a released name, then its email routing rule if
+  # one exists. A routing-rule failure is logged rather than raised, so a DNS
+  # teardown that succeeded is not reported as failed.
+  #
+  # @param name [String] released name
+  # @return [void]
+  # @raise [RuntimeError] if a DNS lookup or delete fails
   def teardown(name)
     fqdn = "#{name}.#{@zone_name}"
     list_by_name(fqdn).each do |e|
@@ -158,6 +216,12 @@ class Provisioner
 
   # --- email-setup comment -------------------------------------------------
 
+  # Post one "finish your email setup" comment per newly claimed, email-enabled
+  # name on the merged PR. Skips with a log line when EMAIL_FORM_URL, REPO or
+  # GH_TOKEN is unset, or when the PR can't be found.
+  #
+  # @param names [Array<String>] claimed names with email enabled
+  # @return [void]
   def comment_email_setup(names)
     return if names.empty?
 
@@ -203,7 +267,10 @@ class Provisioner
   # Resolve the merged PR for @after. The "associated pulls" endpoint is empty
   # for a merge commit, so fall back to the merge-commit message (Merge pull
   # request #N / squash "(#N)") and finally to a recently-merged PR whose
-  # merge_commit_sha matches. Returns the PR number or nil.
+  # merge_commit_sha matches.
+  #
+  # @param repo [String] "owner/repo"
+  # @return [Integer, nil] the PR number, or nil if no strategy finds it
   def find_pr_number(repo)
     _, prs = gh(:get, "/repos/#{repo}/commits/#{@after}/pulls")
     return prs.first["number"] if prs.is_a?(Array) && !prs.empty?
@@ -226,6 +293,10 @@ class Provisioner
 
   # --- batch ---------------------------------------------------------------
 
+  # Provision every changed claim file. Each file is isolated: an error is
+  # printed and the batch moves on, so one bad claim can't block the others.
+  #
+  # @return [Integer] 0 if every file succeeded (or nothing changed), 1 otherwise
   def provision
     files = changed_domain_files
     if files.empty?
@@ -261,6 +332,14 @@ class Provisioner
 
   # --- HTTP ----------------------------------------------------------------
 
+  # Call the Cloudflare API and unwrap its `result`.
+  #
+  # @param method [Symbol] :get, :post, :patch or :delete
+  # @param path [String] API path starting with "/"
+  # @param body [Hash, nil] JSON payload
+  # @return [Object] the response's `result` (Hash or Array)
+  # @raise [RuntimeError] on a non-2xx status or `success: false`; the message
+  #   carries Cloudflare's error codes, never the token
   def cf(method, path, body = nil)
     json = http_json(URI("#{CF_API}#{path}"), method, body) { |req| req["Authorization"] = "Bearer #{@token}" }
     res_code, parsed = json
@@ -271,6 +350,13 @@ class Provisioner
     parsed["result"]
   end
 
+  # Call the GitHub REST API. HTTP error statuses do not raise; the status is
+  # returned for the caller to inspect.
+  #
+  # @param method [Symbol] :get or :post (any verb {#http_json} supports)
+  # @param path [String] API path starting with "/"
+  # @param body [Hash, nil] JSON payload
+  # @return [Array(Integer, Object)] HTTP status and parsed JSON body (nil if not JSON)
   def gh(method, path, body = nil)
     http_json(URI("#{GH_API}#{path}"), method, body) do |req|
       req["Authorization"] = "Bearer #{@env["GH_TOKEN"]}"
@@ -281,6 +367,14 @@ class Provisioner
 
   private
 
+  # Send a JSON request over HTTPS and parse the JSON response.
+  #
+  # @param uri [URI::HTTPS] full request URL
+  # @param method [Symbol] :get, :post, :patch or :delete
+  # @param body [Hash, nil] payload, serialised as JSON when present
+  # @yieldparam req [Net::HTTPRequest] the request, so the caller can add auth headers
+  # @return [Array(Integer, Object)] HTTP status and parsed body (nil if not JSON)
+  # @raise [KeyError] for an unsupported method
   def http_json(uri, method, body)
     http = Net::HTTP.new(uri.host, uri.port)
     http.use_ssl = true
@@ -297,6 +391,9 @@ class Provisioner
     end]
   end
 
+  # @param key [String] environment variable name
+  # @return [String] its non-empty value
+  # @raise [RuntimeError] if the variable is unset or empty
   def require_env(key)
     v = @env[key]
     raise "Missing required env: #{key}" if v.nil? || v.empty?
@@ -304,11 +401,17 @@ class Provisioner
     v
   end
 
+  # Write a progress line to stdout (the Actions log).
+  #
+  # @param msg [String]
+  # @return [void]
   def log(msg)
     puts msg
   end
 end
 
+# Only run when executed directly, so specs can load the class. Errors that
+# escape (e.g. missing credentials) exit 1 with a one-line message.
 if $PROGRAM_NAME == __FILE__
   begin
     exit Provisioner.new.run
