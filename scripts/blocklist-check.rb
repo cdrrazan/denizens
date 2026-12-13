@@ -31,9 +31,9 @@ class BlocklistCheck
   # Domain-oriented blocklists. Each entry's `error` matcher flags answers that
   # mean "resolver blocked / not a real listing" rather than a hit.
   DNSBLS = [
-    { name: "Spamhaus DBL", zone: "dbl.spamhaus.org", error: ->(ip) { ip.start_with?("127.255.255.") } },
-    { name: "SURBL multi",  zone: "multi.surbl.org",  error: ->(_ip) { false } },
-    { name: "URIBL multi",  zone: "multi.uribl.com",  error: ->(ip) { ip == "127.0.0.1" || ip == "127.0.0.255" } }
+    {name: "Spamhaus DBL", zone: "dbl.spamhaus.org", error: ->(ip) { ip.start_with?("127.255.255.") }},
+    {name: "SURBL multi", zone: "multi.surbl.org", error: ->(_ip) { false }},
+    {name: "URIBL multi", zone: "multi.uribl.com", error: ->(ip) { ip == "127.0.0.1" || ip == "127.0.0.255" }}
   ].freeze
 
   def initialize(env: ENV)
@@ -67,7 +67,7 @@ class BlocklistCheck
           :listed
         end
 
-      { name: bl[:name], zone: bl[:zone], status: status, addresses: addresses }
+      {name: bl[:name], zone: bl[:zone], status: status, addresses: addresses}
     end
   end
 
@@ -87,16 +87,16 @@ class BlocklistCheck
   def report(results)
     log "Blocklist check for #{@domain}:"
     results.each do |r|
-      mark = { listed: "LISTED", clean: "ok", unknown: "unknown (resolver blocked?)" }.fetch(r[:status])
-      detail = r[:addresses].empty? ? "" : " [#{r[:addresses].join(', ')}]"
-      log "  #{r[:status] == :listed ? '✗' : '·'} #{r[:name]} (#{r[:zone]}): #{mark}#{detail}"
+      mark = {listed: "LISTED", clean: "ok", unknown: "unknown (resolver blocked?)"}.fetch(r[:status])
+      detail = r[:addresses].empty? ? "" : " [#{r[:addresses].join(", ")}]"
+      log "  #{(r[:status] == :listed) ? "✗" : "·"} #{r[:name]} (#{r[:zone]}): #{mark}#{detail}"
     end
 
     listed = results.select { |r| r[:status] == :listed }
     if listed.empty?
       log "\nNo listings found."
     else
-      log "\n⚠ #{@domain} is LISTED on: #{listed.map { |r| r[:name] }.join(', ')}"
+      log "\n⚠ #{@domain} is LISTED on: #{listed.map { |r| r[:name] }.join(", ")}"
     end
   end
 
@@ -117,11 +117,11 @@ class BlocklistCheck
 
     body = "#{ISSUE_MARKER}\n" \
            "**`#{@domain}` is listed on a domain blocklist.**\n\n" \
-           "Listed on: #{listed.map { |r| "#{r[:name]} (`#{r[:zone]}`)" }.join(', ')}\n\n" \
+           "Listed on: #{listed.map { |r| "#{r[:name]} (`#{r[:zone]}`)" }.join(", ")}\n\n" \
            "Reputation hit — mail forwarding may bounce or land in spam. " \
            "Investigate recent claims for abuse, request delisting, and review the " \
            "abuse-triage flow (`docs/abuse-triage.md`)."
-    gh(:post, "/repos/#{repo}/issues", { title: "🚨 #{@domain} listed on a blocklist", body: body })
+    gh(:post, "/repos/#{repo}/issues", {title: "🚨 #{@domain} listed on a blocklist", body: body})
     log "Opened tracking issue."
   end
 
@@ -129,15 +129,19 @@ class BlocklistCheck
     uri = URI("#{GH_API}#{path}")
     http = Net::HTTP.new(uri.host, uri.port)
     http.use_ssl = true
-    klass = { get: Net::HTTP::Get, post: Net::HTTP::Post }.fetch(method)
+    klass = {get: Net::HTTP::Get, post: Net::HTTP::Post}.fetch(method)
     req = klass.new(uri)
-    req["Authorization"] = "Bearer #{@env['GH_TOKEN']}"
+    req["Authorization"] = "Bearer #{@env["GH_TOKEN"]}"
     req["Accept"] = "application/vnd.github+json"
     req["X-GitHub-Api-Version"] = "2022-11-28"
     req["Content-Type"] = "application/json"
     req.body = body.to_json if body
     res = http.request(req)
-    [res.code.to_i, (JSON.parse(res.body) rescue nil)]
+    [res.code.to_i, begin
+      JSON.parse(res.body)
+    rescue
+      nil
+    end]
   end
 
   private

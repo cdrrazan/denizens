@@ -71,13 +71,13 @@ class Provisioner
       next if path == "domains/example.json"
 
       status = case code
-               when "A", "C" then "added"
-               when "M", "R" then "modified"
-               when "D" then "deleted"
-               end
+      when "A", "C" then "added"
+      when "M", "R" then "modified"
+      when "D" then "deleted"
+      end
       next unless status
 
-      { "path" => path, "status" => status, "name" => path.sub(%r{\Adomains/}, "").sub(/\.json\z/, "") }
+      {"path" => path, "status" => status, "name" => path.sub(%r{\Adomains/}, "").sub(/\.json\z/, "")}
     end
   end
 
@@ -87,7 +87,7 @@ class Provisioner
     fqdn = "#{name}.#{@zone_name}"
     recs = []
     add = lambda do |type, content, can_proxy|
-      recs << { "type" => type, "name" => fqdn, "content" => content, "proxied" => (can_proxy ? !!proxied : false), "ttl" => 1 }
+      recs << {"type" => type, "name" => fqdn, "content" => content, "proxied" => (can_proxy ? !!proxied : false), "ttl" => 1}
     end
 
     add.call("CNAME", record["CNAME"], true) if record.key?("CNAME")
@@ -118,20 +118,20 @@ class Provisioner
 
     # Delete stale first (also resolves CNAME-vs-other-type conflicts before create).
     existing.reject { |e| desired.any? { |d| same_record?(e, d) } }.each do |e|
-      cf(:delete, "/zones/#{@zone_id}/dns_records/#{e['id']}")
-      log "  − deleted stale #{e['type']} #{fqdn}"
+      cf(:delete, "/zones/#{@zone_id}/dns_records/#{e["id"]}")
+      log "  − deleted stale #{e["type"]} #{fqdn}"
     end
 
     desired.each do |d|
       match = existing.find { |e| same_record?(e, d) }
       if match.nil?
         cf(:post, "/zones/#{@zone_id}/dns_records", d)
-        log "  + created #{d['type']} #{fqdn}#{PROXIABLE.include?(d['type']) ? " (proxied=#{d['proxied']})" : ''}"
+        log "  + created #{d["type"]} #{fqdn}#{" (proxied=#{d["proxied"]})" if PROXIABLE.include?(d["type"])}"
       elsif PROXIABLE.include?(d["type"]) && match["proxied"] != d["proxied"]
-        cf(:patch, "/zones/#{@zone_id}/dns_records/#{match['id']}", { "proxied" => d["proxied"] })
-        log "  ~ updated #{d['type']} #{fqdn} (proxied -> #{d['proxied']})"
+        cf(:patch, "/zones/#{@zone_id}/dns_records/#{match["id"]}", {"proxied" => d["proxied"]})
+        log "  ~ updated #{d["type"]} #{fqdn} (proxied -> #{d["proxied"]})"
       else
-        log "  = unchanged #{d['type']} #{fqdn}"
+        log "  = unchanged #{d["type"]} #{fqdn}"
       end
     end
   end
@@ -139,8 +139,8 @@ class Provisioner
   def teardown(name)
     fqdn = "#{name}.#{@zone_name}"
     list_by_name(fqdn).each do |e|
-      cf(:delete, "/zones/#{@zone_id}/dns_records/#{e['id']}")
-      log "  − deleted #{e['type']} #{fqdn}"
+      cf(:delete, "/zones/#{@zone_id}/dns_records/#{e["id"]}")
+      log "  − deleted #{e["type"]} #{fqdn}"
     end
 
     alias_addr = "#{name}@#{@zone_name}"
@@ -148,7 +148,7 @@ class Provisioner
       rules = cf(:get, "/zones/#{@zone_id}/email/routing/rules?per_page=100")
       rule = (rules || []).find { |r| (r["matchers"] || []).any? { |m| m["field"] == "to" && m["value"] == alias_addr } }
       if rule
-        cf(:delete, "/zones/#{@zone_id}/email/routing/rules/#{rule['tag'] || rule['id']}")
+        cf(:delete, "/zones/#{@zone_id}/email/routing/rules/#{rule["tag"] || rule["id"]}")
         log "  − deleted email routing rule for #{alias_addr}"
       end
     rescue => e
@@ -195,7 +195,7 @@ class Provisioner
              "[![Scan to open the email-setup form](#{qr})](#{link})\n\n" \
              "Your forwarding address is sent privately and is **never** stored in " \
              "this repo. Never post it in a PR or comment."
-      gh(:post, "/repos/#{repo}/issues/#{pr}/comments", { body: body })
+      gh(:post, "/repos/#{repo}/issues/#{pr}/comments", {body: body})
       log "  ✉ posted email-setup comment for #{name}"
     end
   end
@@ -237,7 +237,7 @@ class Provisioner
     failures = []
 
     files.each do |f|
-      log "\n▶ #{f['status']}: #{f['name']}"
+      log "\n▶ #{f["status"]}: #{f["name"]}"
       begin
         if f["status"] == "deleted"
           teardown(f["name"])
@@ -247,7 +247,7 @@ class Provisioner
         reconcile(f["name"], data)
         email_comments << f["name"] if f["status"] == "added" && data.dig("email", "enabled") == true
       rescue => e
-        warn "  ✗ #{f['name']}: #{e.message}"
+        warn "  ✗ #{f["name"]}: #{e.message}"
         failures << f["name"]
       end
     end
@@ -255,7 +255,7 @@ class Provisioner
     comment_email_setup(email_comments)
 
     log "\nDone. #{files.length - failures.length}/#{files.length} provisioned" \
-        "#{failures.empty? ? '' : ", failed: #{failures.join(', ')}"}"
+        "#{", failed: #{failures.join(", ")}" unless failures.empty?}"
     failures.empty? ? 0 : 1
   end
 
@@ -265,15 +265,15 @@ class Provisioner
     json = http_json(URI("#{CF_API}#{path}"), method, body) { |req| req["Authorization"] = "Bearer #{@token}" }
     res_code, parsed = json
     unless res_code.between?(200, 299) && parsed && parsed["success"] != false
-      errs = ((parsed && parsed["errors"]) || []).map { |e| "#{e['code']}: #{e['message']}" }.join("; ")
-      raise "Cloudflare #{method.upcase} #{path} -> #{res_code} #{errs.empty? ? 'unknown error' : errs}"
+      errs = ((parsed && parsed["errors"]) || []).map { |e| "#{e["code"]}: #{e["message"]}" }.join("; ")
+      raise "Cloudflare #{method.upcase} #{path} -> #{res_code} #{errs.empty? ? "unknown error" : errs}"
     end
     parsed["result"]
   end
 
   def gh(method, path, body = nil)
     http_json(URI("#{GH_API}#{path}"), method, body) do |req|
-      req["Authorization"] = "Bearer #{@env['GH_TOKEN']}"
+      req["Authorization"] = "Bearer #{@env["GH_TOKEN"]}"
       req["Accept"] = "application/vnd.github+json"
       req["X-GitHub-Api-Version"] = "2022-11-28"
     end
@@ -284,13 +284,17 @@ class Provisioner
   def http_json(uri, method, body)
     http = Net::HTTP.new(uri.host, uri.port)
     http.use_ssl = true
-    klass = { get: Net::HTTP::Get, post: Net::HTTP::Post, patch: Net::HTTP::Patch, delete: Net::HTTP::Delete }.fetch(method)
+    klass = {get: Net::HTTP::Get, post: Net::HTTP::Post, patch: Net::HTTP::Patch, delete: Net::HTTP::Delete}.fetch(method)
     req = klass.new(uri)
     req["Content-Type"] = "application/json"
     yield req if block_given?
     req.body = body.to_json if body
     res = http.request(req)
-    [res.code.to_i, (JSON.parse(res.body) rescue nil)]
+    [res.code.to_i, begin
+      JSON.parse(res.body)
+    rescue
+      nil
+    end]
   end
 
   def require_env(key)

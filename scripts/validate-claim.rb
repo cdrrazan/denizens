@@ -81,8 +81,8 @@ class Validator
     unless check(
       changed.length == 1,
       "One file per PR",
-      changed.length == 1 ? "" : "This PR changes #{changed.length} files. A claim PR must change exactly one file under `domains/`. Files changed:\n" +
-        changed.map { |f| "  - `#{f['filename']}` (#{f['status']})" }.join("\n")
+      (changed.length == 1) ? "" : "This PR changes #{changed.length} files. A claim PR must change exactly one file under `domains/`. Files changed:\n" +
+        changed.map { |f| "  - `#{f["filename"]}` (#{f["status"]})" }.join("\n")
     )
       return
     end
@@ -99,7 +99,11 @@ class Validator
     )
 
     # Reserved name.
-    reserved = (JSON.parse(File.read("reserved.json"))["reserved"] rescue [])
+    reserved = begin
+      JSON.parse(File.read("reserved.json"))["reserved"]
+    rescue
+      []
+    end
     check(
       !reserved.include?(name),
       "Name not reserved",
@@ -123,18 +127,26 @@ class Validator
       check(
         owned <= MAX_NAMES_PER_OWNER,
         "Within name limit (#{MAX_NAMES_PER_OWNER})",
-        owned <= MAX_NAMES_PER_OWNER ? "" : "`#{@author}` would hold #{owned} names; the limit is #{MAX_NAMES_PER_OWNER}. Release a name (delete its file in a PR) before claiming another."
+        (owned <= MAX_NAMES_PER_OWNER) ? "" : "`#{@author}` would hold #{owned} names; the limit is #{MAX_NAMES_PER_OWNER}. Release a name (delete its file in a PR) before claiming another."
       )
     end
 
     # Ownership for edits/deletes: the existing file's owner must be the PR author.
     if %w[modified removed renamed].include?(status)
-      prior_owner = (JSON.parse(base_content).dig("owner", "github") if base_content) rescue nil
+      prior_owner = begin
+        (JSON.parse(base_content).dig("owner", "github") if base_content)
+      rescue
+        nil
+      end
       owns = prior_owner && !@author.empty? && prior_owner.downcase == @author.downcase
       check(
         owns,
         "Owns the file being changed",
-        owns ? "" : "Only the owner may edit or release a name. `#{path}` is owned by `#{prior_owner || 'unknown'}`, but this PR is by `#{@author.empty? ? 'unknown' : @author}`."
+        if owns
+          ""
+        else
+          "Only the owner may edit or release a name. `#{path}` is owned by `#{prior_owner || "unknown"}`, but this PR is by `#{@author.empty? ? "unknown" : @author}`."
+        end
       )
     end
 
@@ -192,18 +204,22 @@ class Validator
     # A / AAAA must be non-empty arrays of public, routable IPs of the right
     # family. Rejects loopback/private/link-local/multicast/unspecified — a public
     # subdomain pointing at 127.0.0.1 / 10.x / ::1 is broken or abusive.
-    { "A" => :v4, "AAAA" => :v6 }.each do |key, fam|
+    {"A" => :v4, "AAAA" => :v6}.each do |key, fam|
       next unless rec.key?(key)
       vals = rec[key]
       if !vals.is_a?(Array) || vals.empty?
-        check(false, "#{key} addresses valid", "`#{key}` must be a non-empty array of #{fam == :v4 ? 'IPv4' : 'IPv6'} addresses.")
+        check(false, "#{key} addresses valid", "`#{key}` must be a non-empty array of #{(fam == :v4) ? "IPv4" : "IPv6"} addresses.")
         next
       end
       bad = vals.reject { |v| routable_ip?(v.to_s, fam) }
       check(
         bad.empty?,
         "#{key} addresses valid",
-        bad.empty? ? "" : "`#{key}` has invalid or non-public address(es): #{bad.map { |b| "`#{b}`" }.join(', ')}. Use a public #{fam == :v4 ? 'IPv4' : 'IPv6'} address (no loopback, private, link-local, or multicast ranges)."
+        if bad.empty?
+          ""
+        else
+          "`#{key}` has invalid or non-public address(es): #{bad.map { |b| "`#{b}`" }.join(", ")}. Use a public #{(fam == :v4) ? "IPv4" : "IPv6"} address (no loopback, private, link-local, or multicast ranges)."
+        end
       )
     end
 
@@ -214,10 +230,14 @@ class Validator
       check(
         errors.empty?,
         "Matches schema.json",
-        errors.empty? ? "" : errors.map { |e|
-          ptr = e["data_pointer"].to_s.empty? ? "/" : e["data_pointer"]
-          "  - `#{ptr}` failed `#{e['type']}` check"
-        }.uniq.join("\n")
+        if errors.empty?
+          ""
+        else
+          errors.map { |e|
+            ptr = e["data_pointer"].to_s.empty? ? "/" : e["data_pointer"]
+            "  - `#{ptr}` failed `#{e["type"]}` check"
+          }.uniq.join("\n")
+        end
       )
     rescue => e
       check(false, "Matches schema.json", "Could not run schema validation: #{e.message}")
@@ -229,7 +249,11 @@ class Validator
     check(
       matches,
       "owner.github matches PR author",
-      matches ? "" : "`owner.github` is `#{owner_github.empty? ? '(missing)' : owner_github}` but this PR is by `#{@author.empty? ? 'unknown' : @author}`. You can only claim a name for yourself."
+      if matches
+        ""
+      else
+        "`owner.github` is `#{owner_github.empty? ? "(missing)" : owner_github}` but this PR is by `#{@author.empty? ? "unknown" : @author}`. You can only claim a name for yourself."
+      end
     )
 
     # No forwarding email anywhere. Only owner.email (a public contact) is allowed.
@@ -239,7 +263,7 @@ class Validator
     check(
       offending.empty?,
       "No forwarding email in file",
-      offending.empty? ? "" : "Found email address(es) that must not appear in this public repo: #{offending.map { |e| "`#{e}`" }.join(', ')}. Your forwarding address is submitted privately after merge — never put it in the file. (`owner.email`, if set, is a *public* contact only.)"
+      offending.empty? ? "" : "Found email address(es) that must not appear in this public repo: #{offending.map { |e| "`#{e}`" }.join(", ")}. Your forwarding address is submitted privately after merge — never put it in the file. (`owner.email`, if set, is a *public* contact only.)"
     )
   end
 
@@ -262,10 +286,10 @@ class Validator
         "- #{icon} **#{r[:label]}**#{detail}"
       end
       footer = if passed?
-                 "\nAll checks passed. A maintainer will review and merge."
-               else
-                 "\nPlease fix the items marked ❌ and push to this PR — checks will re-run automatically."
-               end
+        "\nAll checks passed. A maintainer will review and merge."
+      else
+        "\nPlease fix the items marked ❌ and push to this PR — checks will re-run automatically."
+      end
       "#{MARKER}\n#{header}\n\n#{lines.join("\n")}\n#{footer}\n"
     end
   end
@@ -278,9 +302,9 @@ class Validator
     _, comments = gh(:get, "/repos/#{repo}/issues/#{pr}/comments?per_page=100")
     existing = (comments || []).find { |c| c["body"]&.include?(MARKER) }
     if existing
-      gh(:patch, "/repos/#{repo}/issues/comments/#{existing['id']}", { body: body })
+      gh(:patch, "/repos/#{repo}/issues/comments/#{existing["id"]}", {body: body})
     else
-      gh(:post, "/repos/#{repo}/issues/#{pr}/comments", { body: body })
+      gh(:post, "/repos/#{repo}/issues/#{pr}/comments", {body: body})
     end
   end
 
@@ -288,15 +312,19 @@ class Validator
     uri = URI("https://api.github.com#{path}")
     http = Net::HTTP.new(uri.host, uri.port)
     http.use_ssl = true
-    klass = { get: Net::HTTP::Get, post: Net::HTTP::Post, patch: Net::HTTP::Patch }.fetch(method)
+    klass = {get: Net::HTTP::Get, post: Net::HTTP::Post, patch: Net::HTTP::Patch}.fetch(method)
     req = klass.new(uri)
-    req["Authorization"] = "Bearer #{@env['GH_TOKEN']}"
+    req["Authorization"] = "Bearer #{@env["GH_TOKEN"]}"
     req["Accept"] = "application/vnd.github+json"
     req["X-GitHub-Api-Version"] = "2022-11-28"
     req["Content-Type"] = "application/json"
     req.body = body.to_json if body
     res = http.request(req)
-    [res.code.to_i, (JSON.parse(res.body) rescue nil)]
+    [res.code.to_i, begin
+      JSON.parse(res.body)
+    rescue
+      nil
+    end]
   end
 
   # Count how many domain files (on disk — merged claims plus the one in this PR)
@@ -310,7 +338,7 @@ class Validator
 
       owner = JSON.parse(File.read(f)).dig("owner", "github").to_s
       !owner.empty? && owner.casecmp?(author)
-    rescue StandardError
+    rescue
       false
     end
   end
@@ -329,8 +357,8 @@ class Validator
     ip = IPAddr.new(str)
     return false unless family == (ip.ipv4? ? :v4 : :v6)
     return false if ip.loopback? || ip.private? || ip.link_local?
-    return false if ip == IPAddr.new(family == :v4 ? "0.0.0.0" : "::")
-    multicast = family == :v4 ? IPAddr.new("224.0.0.0/4") : IPAddr.new("ff00::/8")
+    return false if ip == IPAddr.new((family == :v4) ? "0.0.0.0" : "::")
+    multicast = (family == :v4) ? IPAddr.new("224.0.0.0/4") : IPAddr.new("ff00::/8")
     return false if multicast.include?(ip)
     true
   rescue IPAddr::Error
@@ -340,7 +368,7 @@ class Validator
   private
 
   def check(ok, label, detail = "")
-    @results << { ok: ok, label: label, detail: detail.to_s }
+    @results << {ok: ok, label: label, detail: detail.to_s}
     ok
   end
 end
