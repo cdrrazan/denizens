@@ -1,0 +1,12 @@
+{
+  "$schema": "../schema.json",
+  "owner": {
+    "github": "aminamajeed1235"
+  },
+  "record": {
+    "CNAME": "bravyn-digital-website-build.vercel.app"
+  },
+  "email": {
+    "enabled": true
+  }
+}
