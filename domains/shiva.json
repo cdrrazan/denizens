@@ -1,0 +1,12 @@
+{
+  "$schema": "../schema.json",
+  "owner": {
+    "github": "Shiva2076"
+  },
+  "record": {
+    "TXT": "Email forwarding only"
+  },
+  "email": {
+    "enabled": true
+  }
+}
